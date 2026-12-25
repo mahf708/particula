@@ -11,7 +11,12 @@ one of radius r:
 - E = 4.5 × 10⁸ m⁻² R² (1 − 3 µm / r), for R < 50 µm
 - E = 1, for R ≥ 50 µm
 
-As in Simmel et al. (2002), E below 50 µm is held between 0.001 and 1.
+Below 50 µm, E is at least 0.001. Dunnavan (2026, Eq. 19) states the fit,
+this floor and the switch to 1, citing Long (1974) and Simmel et al.
+(2002). Wang et al. (2007) describe the same switch at 50 µm. Dunnavan
+labels the two drops the other way round. Here the squared radius is that
+of the larger drop, as in the dissertation listed below. The fit alone
+would reach 1.06 just below 50 µm. This module also caps it at 1.
 Every merging is assumed to last. The kernel omits turbulence, breakup
 and Brownian motion, and vanishes for two drops falling at one speed.
 
@@ -20,10 +25,15 @@ References:
       polynomial kernels. Journal of the Atmospheric Sciences, 31(4),
       1040-1052.
       https://doi.org/10.1175/1520-0469(1974)031<1040:STTDCE>2.0.CO;2
-    - Simmel, M., Trautmann, T., & Tetzlaff, G. (2002). Numerical solution
-      of the stochastic collection equation - comparison of the Linear
-      Discrete Method with other methods. Atmospheric Research, 61(2),
-      135-148. https://doi.org/10.1016/S0169-8095(01)00131-4
+    - Dunnavan, E. L. (2026). BinMod1D v1.0.10. Geoscientific Model
+      Development, 19(15), 7503-7523.
+      https://doi.org/10.5194/gmd-19-7503-2026
+    - Wang, L.-P., Xue, Y., & Grabowski, W. W. (2007). A bin integral
+      method for solving the kinetic collection equation. Journal of
+      Computational Physics, 226(1), 59-88.
+      https://doi.org/10.1016/j.jcp.2007.03.029
+    - Dissertation, University of Reading, Eq. 1.19:
+      https://www.reading.ac.uk/maths-and-stats/-/media/project/uor-main/schools-departments/maths/documents/peter-barnet.pdf
 """
 
 import numpy as np
@@ -48,7 +58,7 @@ def get_collision_efficiency_long1974(
         Collision efficiency between 0.001 and 1 [dimensionless].
 
     References:
-        - Long (1974) with the limits of Simmel et al. (2002), see the
+        - Long (1974) with the limits given by Dunnavan (2026), see the
           module docstring.
     """
     large = np.maximum(radius1, radius2)
