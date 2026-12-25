@@ -7,6 +7,7 @@ use NumPy alone, so the folder can also be copied out of this package.
 Prototype: names and signatures may change.
 """
 
-from particula.host.coagulation import brownian_kernel, coagulate
+from .activation import activate
+from .coagulation import brownian_kernel, coagulate
 
-__all__ = ["brownian_kernel", "coagulate"]
+__all__ = ["activate", "brownian_kernel", "coagulate"]

@@ -11,6 +11,8 @@ temperature and pressure per call. The tests hold the two together.
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from ._arrays import nonnegative, positive
+
 # SI values, equal to those in particula.util.constants.
 BOLTZMANN = 1.380649e-23  # J/K
 GAS_CONSTANT = 8.31446261815324  # J/(mol K)
@@ -49,7 +51,7 @@ def brownian_kernel(
             do not fit together.
     """
     r, m, t, p = (
-        _positive(value, name)
+        positive(value, name)
         for value, name in (
             (radius, "radius"),
             (mass, "mass"),
@@ -122,9 +124,9 @@ def coagulate(
         - Jacobson et al. (1994), Atmos. Environ. 28, 1327-1338.
           https://doi.org/10.1016/1352-2310(94)90280-1
     """
-    old = _nonnegative(number, "number")
-    m = _positive(mass, "mass")
-    k = _nonnegative(kernel, "kernel")
+    old = nonnegative(number, "number")
+    m = positive(mass, "mass")
+    k = nonnegative(kernel, "kernel")
     if not 0 <= time_step < np.inf:
         raise ValueError("time_step must be nonnegative and finite")
     if substeps < 1:
@@ -140,7 +142,7 @@ def coagulate(
             f"kernel must have shape {(n, n)} or {(n, n, *cells)}, "
             f"got {k.shape}"
         )
-    density = np.broadcast_to(_positive(air_density, "air_density"), cells)
+    density = np.broadcast_to(positive(air_density, "air_density"), cells)
 
     old = old.reshape(n, -1)
     k = k.reshape(n, n, -1)
@@ -209,22 +211,6 @@ def _collide(
             if to_high:
                 new[low + 1] += to_high * merged
     return new
-
-
-def _nonnegative(value: ArrayLike, name: str) -> NDArray[np.float64]:
-    """Return a float64 array, rejecting negative and nonfinite values."""
-    array = np.asarray(value, dtype=np.float64)
-    if not np.all((array >= 0) & (array < np.inf)):
-        raise ValueError(f"{name} must be nonnegative and finite")
-    return array
-
-
-def _positive(value: ArrayLike, name: str) -> NDArray[np.float64]:
-    """Return a float64 array, rejecting nonpositive and nonfinite values."""
-    array = np.asarray(value, dtype=np.float64)
-    if not np.all((array > 0) & (array < np.inf)):
-        raise ValueError(f"{name} must be positive and finite")
-    return array
 
 
 def _per_cell(

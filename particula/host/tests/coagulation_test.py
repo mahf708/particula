@@ -1,5 +1,6 @@
 """Tests for coagulation over many cells."""
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -120,17 +121,17 @@ def test_constants_equal_those_of_particula():
     assert coagulation.SUTHERLAND == float(constants.SUTHERLAND_CONSTANT)
 
 
-def test_file_runs_with_numpy_alone():
-    """The module loads by path without importing Particula or SciPy."""
+def test_folder_runs_with_numpy_alone(tmp_path):
+    """A copy of the folder works without importing Particula or SciPy."""
+    shutil.copytree(Path(coagulation.__file__).parent, tmp_path / "copied")
     code = (
-        "import runpy, sys\n"
-        "f = runpy.run_path(sys.argv[1])['brownian_kernel']\n"
-        "f([1e-8, 1e-7], [1e-20, 1e-17], [280.0, 290.0], 9e4)\n"
+        "import sys\n"
+        "from copied import brownian_kernel\n"
+        "brownian_kernel([1e-8, 1e-7], [1e-20, 1e-17], [280.0, 290.0], 9e4)\n"
         "assert not {'particula', 'scipy'} & set(sys.modules)\n"
     )
-    path = str(Path(coagulation.__file__))
     subprocess.run(  # noqa: S603
-        [sys.executable, "-c", code, path], check=True
+        [sys.executable, "-c", code], check=True, cwd=tmp_path
     )
 
 
