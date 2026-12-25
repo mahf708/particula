@@ -567,6 +567,66 @@ turb_dns = factory.get_strategy(
 
 `SedimentationCoagulationStrategy` models gravitational-settling-driven collisions (Seinfeld & Pandis, 2016) and works across supported distribution types. No extra parameters beyond `distribution_type` are required.
 
+### Drizzle with superdroplets
+
+`super_droplet_drizzle` advances gravitational collisions among cloud and
+drizzle drops in one mixed box. Each slot stands for a whole number of equal
+drops ([Shima et al., 2009](https://doi.org/10.1002/qj.441)). The kernel uses
+the collision efficiency of
+[Long (1974)](https://doi.org/10.1175/1520-0469%281974%29031%3C1040:STTDCE%3E2.0.CO;2)
+and the fall speeds of
+[Beard (1976)](https://doi.org/10.1175/1520-0469%281976%29033%3C0851:TVASOC%3E2.0.CO;2).
+Import it from its own module. It runs on the CPU and is not a strategy for
+the `Coagulation` runnable.
+
+```python
+import numpy as np
+from particula.dynamics.coagulation.particle_resolved_step import (
+    super_droplet_drizzle as drizzle,
+)
+from particula.particles.particle_data_initialization import (
+    create_resolved_particle_data,
+)
+
+# 10⁸ drops/m³, exponential in volume, one slot per interval of log radius
+mean_radius = 13.4e-6  # m, about 1 g/m³ of water
+edge = np.geomspace(1e-6 / mean_radius, 2.6, 129) ** 3
+share = np.exp(-edge[:-1]) - np.exp(-edge[1:])
+first = (1 + edge) * np.exp(-edge)
+volume = (first[:-1] - first[1:]) / share * 4 / 3 * np.pi * mean_radius**3
+box = create_resolved_particle_data(
+    masses=1000.0 * volume,
+    density=1000.0,
+    volume=1.0,
+    population=np.maximum(np.round(1e8 * share), 1),
+    charge=0.0,
+)
+
+step = drizzle.get_drizzle_coagulation_step(
+    box,
+    time_step=600.0,
+    max_step=1.0,
+    temperature=283.15,
+    pressure=90000.0,
+    rng=np.random.default_rng(1),
+)
+large = step.particle.radii[0] > 40e-6
+water = step.particle.population[0] * step.particle.masses[0, :, 0]
+print(step.passes, water[large].sum() / water.sum())
+```
+
+- **Step length:** the function shortens a pass when a slot could lose more
+  than half its drops. That keeps the pass valid, not accurate. In a box like
+  this one, at 293 K and 1013 hPa, drops above 40 µm held 48% of the water
+  after 20 minutes with 1 s passes, 45% with 5 s, 42% with 10 s and 36% with
+  30 s. Halve `max_step` until your result stops changing.
+- **Starting slots:** equal drop counts per slot represent rare large drops
+  poorly. With 128 equal-count slots the same share was 24%.
+- **Single runs scatter widely.** The share varied by about 20 percentage
+  points between seeds, so average many boxes.
+- **Left out:** breakup, turbulence, Brownian motion, charge, condensation and
+  sedimentation out of the box. A drop wider than 7 mm raises an error.
+
 ### Combined coagulation strategies
 
 `CombineCoagulationStrategy` sums kernels from multiple strategies (distribution type must match). Example: Brownian + turbulent shear:
