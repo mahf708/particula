@@ -1,6 +1,9 @@
-"""Brownian coagulation kernel over many grid cells at once.
+"""Coagulation of size bins over many grid cells at once.
 
-The equations and constants are those of
+``brownian_kernel`` gives the rate at which particles of two sizes meet, and
+``coagulate`` advances the number in each bin with that or any other kernel.
+
+The equations and constants of the kernel are those of
 ``particula.dynamics.get_brownian_kernel_via_system_state``, which handles one
 temperature and pressure per call. The tests hold the two together.
 """
@@ -71,6 +74,149 @@ def brownian_kernel(
         m_block = m if m.shape[1] == 1 else m[:, block]
         _fill(kernel[:, :, block], r_block, m_block, t[block], p[block])
     return kernel.reshape((n, n, *cells))
+
+
+def coagulate(
+    number: ArrayLike,
+    mass: ArrayLike,
+    kernel: ArrayLike,
+    air_density: ArrayLike,
+    time_step: float,
+    substeps: int = 1,
+) -> NDArray[np.float64]:
+    """Return the number in each bin after particles collide for one step.
+
+    A merged particle rarely has the mass of a bin, so it is shared between
+    the two bins around it in the proportions that keep both number and mass
+    (the fixed pivot of Kumar and Ramkrishna, 1996). A merged particle heavier
+    than the last bin goes into that bin, which keeps mass but not number.
+
+    The time step is semi-implicit, after Jacobson et al. (1994): bins are
+    solved in order of size, and each one loses particles at its new number
+    and its partners' old numbers. Total mass is kept to rounding and no bin
+    turns negative, for any time step. The error is first order in
+    time_step / substeps. It is small when few particles in a bin collide per
+    substep, so raise substeps for long steps or crowded cells.
+
+    Args:
+        number: Particles in each bin [1/kg of air], shape (bin, *cells).
+        mass: Particle mass of each bin [kg], shape (bin,), increasing.
+        kernel: Coagulation kernel [m³/s], symmetric in the two bins, shape
+            (bin, bin) or (bin, bin, *cells). Kernels of several processes
+            may be added together.
+        air_density: Air density [kg/m³], scalar or shape (*cells). Use 1 if
+            number is per m³.
+        time_step: Time to advance [s].
+        substeps: Equal parts to divide the time step into, in every cell.
+
+    Returns:
+        New number [1/kg of air], shape (bin, *cells). The input is unchanged.
+
+    Raises:
+        ValueError: If an input is out of range, or if the shapes do not fit
+            together.
+
+    References:
+        - Kumar and Ramkrishna (1996), Chem. Eng. Sci. 51, 1311-1332.
+          https://doi.org/10.1016/0009-2509(96)88489-2
+        - Jacobson et al. (1994), Atmos. Environ. 28, 1327-1338.
+          https://doi.org/10.1016/1352-2310(94)90280-1
+    """
+    old = _nonnegative(number, "number")
+    m = _positive(mass, "mass")
+    k = _nonnegative(kernel, "kernel")
+    if not 0 <= time_step < np.inf:
+        raise ValueError("time_step must be nonnegative and finite")
+    if substeps < 1:
+        raise ValueError("substeps must be at least 1")
+    if m.ndim != 1 or np.any(np.diff(m) <= 0):
+        raise ValueError("mass must be one increasing value per bin")
+    n = m.size
+    if old.ndim == 0 or old.shape[0] != n:
+        raise ValueError(f"number must have {n} bins first")
+    cells = old.shape[1:]
+    if k.shape not in ((n, n), (n, n, *cells)):
+        raise ValueError(
+            f"kernel must have shape {(n, n)} or {(n, n, *cells)}, "
+            f"got {k.shape}"
+        )
+    density = np.broadcast_to(_positive(air_density, "air_density"), cells)
+
+    old = old.reshape(n, -1)
+    k = k.reshape(n, n, -1)
+    exposure = density.ravel() * (time_step / substeps)  # kg s/m³
+    table = _merge_table(m)
+    new = np.empty_like(old)
+    for start in range(0, old.shape[1], _BLOCK):
+        block = slice(start, start + _BLOCK)
+        k_block = k if k.shape[2] == 1 else k[:, :, block]
+        rate = k_block * exposure[block]
+        state = old[:, block]
+        for _ in range(substeps):
+            state = _collide(state, rate, table)
+        new[:, block] = state
+    return new.reshape((n, *cells))
+
+
+# For bins i and j, the bin below the merged particle, the share of bin i's
+# loss that stays in bin i, and the particles added to that bin and the next.
+_Merge = tuple[int, float, float, float]
+
+
+def _merge_table(m: NDArray[np.float64]) -> list[list[_Merge]]:
+    """Tabulate where the mass of a bin i particle goes on meeting bin j."""
+    last = m.size - 1
+    table = []
+    for i, first in enumerate(m):
+        row = []
+        for second in m:
+            total = first + second
+            low, share = last, 1.0
+            if total < m[-1]:
+                low = int(np.searchsorted(m, total, side="right")) - 1
+                to_low = (m[low + 1] - total) / (m[low + 1] - m[low])
+                share = to_low * m[low] / total
+            to_low = share * first / m[low]
+            to_high = (1 - share) * first / m[min(low + 1, last)]
+            stays = share if low == i else 0.0
+            row.append((low, float(stays), float(to_low), float(to_high)))
+        table.append(row)
+    return table
+
+
+def _collide(
+    number: NDArray[np.float64],
+    rate: NDArray[np.float64],
+    table: list[list[_Merge]],
+) -> NDArray[np.float64]:
+    """Advance a block of cells (bin, cell) by one substep.
+
+    Rate is the kernel times air density times the substep. Mass only ever
+    stays in its bin or moves to a heavier one, so one pass from light to
+    heavy solves every bin.
+    """
+    new = number.copy()
+    for i, row in enumerate(table):
+        met = rate[i] * number  # collisions of one particle of bin i
+        leaves = np.zeros(number.shape[1])
+        for j, (_, stays, _, _) in enumerate(row):
+            leaves += (1.0 - stays) * met[j]
+        new[i] /= 1.0 + leaves  # bin i already holds its gains
+        for j, (low, _, to_low, to_high) in enumerate(row):
+            merged = new[i] * met[j]
+            if low > i:
+                new[low] += to_low * merged
+            if to_high:
+                new[low + 1] += to_high * merged
+    return new
+
+
+def _nonnegative(value: ArrayLike, name: str) -> NDArray[np.float64]:
+    """Return a float64 array, rejecting negative and nonfinite values."""
+    array = np.asarray(value, dtype=np.float64)
+    if not np.all((array >= 0) & (array < np.inf)):
+        raise ValueError(f"{name} must be nonnegative and finite")
+    return array
 
 
 def _positive(value: ArrayLike, name: str) -> NDArray[np.float64]:
