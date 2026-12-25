@@ -88,11 +88,26 @@ def test_shorter_steps_change_little(monkeypatch):
     """The step length is short enough over a wide range of cells."""
     number, t, p, rho, w = _cells(40)
     _, usual = activate(number, EDGES, 0.61, t, p, rho, w)
-    monkeypatch.setattr(activation, "_STEPS", 200)
-    monkeypatch.setattr(activation, "_EVEN_STEPS", 3000)
-    monkeypatch.setattr(activation, "_MOST_STEPS", 6000)
+    monkeypatch.setattr(activation, "_S_ERROR", 2e-4)
+    monkeypatch.setattr(activation, "_X_ERROR", 5e-4)
+    monkeypatch.setattr(activation, "_FARTHEST", 0.05)
+    monkeypatch.setattr(activation, "_MOST_STEPS", 4000)
     _, fine = activate(number, EDGES, 0.61, t, p, rho, w)
     np.testing.assert_allclose(usual, fine, rtol=0.03)
+    assert np.median(np.abs(usual / fine - 1)) < 0.01
+
+
+def test_result_does_not_depend_on_when_finished_cells_are_dropped(
+    monkeypatch,
+):
+    """Block size and the clearing of the work arrays change no bits."""
+    number, t, p, rho, w = _cells(50)
+    _, usual = activate(number, EDGES, 0.61, t, p, rho, w)
+    for block, keep in ((7, 1.0), (50, 0.0)):
+        monkeypatch.setattr(activation, "_BLOCK", block)
+        monkeypatch.setattr(activation, "_KEEP", keep)
+        _, other = activate(number, EDGES, 0.61, t, p, rho, w)
+        np.testing.assert_array_equal(other, usual)
 
 
 def test_thick_haze_still_gives_an_answer():
